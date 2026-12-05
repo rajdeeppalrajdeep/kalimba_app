@@ -58,7 +58,7 @@ button,select,input{font:inherit;color:inherit}
   <button class="btn big" id="tabload">Load tab</button>
   <div class="chartrow"><label class="btn file">Read chart screenshots<input id="chartimg" type="file" accept="image/*" multiple></label><button class="btn" id="chartclear" hidden>Start over</button><label class="chk"><input type="checkbox" id="keepempty"> Keep the empty bar at the top of each column</label></div>
   <p id="chartstat" role="status"></p>
-  <p>Each number is one beat. Add <b>°</b> or <b>'</b> for each octave up (5° is the dotted 5), <b>-</b> to hold a beat (5- or 5 -), <b>_</b> for half a beat (3_), brackets to play together (1 3 5), and <b>0</b> for a rest. Letters work too: C5, E4.</p>
+  <p>Each number is one beat. Add <b>°</b> or <b>'</b> for each octave up (5° is the dotted 5), <b>-</b> to hold a beat (5- or 5 -), <b>_</b> for half a beat (3_), <b>.</b> for a dotted note (5. is 1½ beats, 5_. is ¾), brackets to play together (1 3 5), and <b>0</b> for a rest. Letters work too: C5, E4.</p>
   <p>Have a 17-key chart with dots on the tines? Read its screenshots, or paste one with Ctrl/⌘+V while this panel is open; pasted screenshots join on in order. The tab it writes counts one step per number, so hold marks (-) carry the rhythm.</p>
 </section>
 
@@ -157,20 +157,33 @@ body.staged .stbar.hide{opacity:0;pointer-events:none}
 .shead{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:10px}
 .shead h2{font-size:22px;font-weight:900;margin:0 auto 0 0;line-height:1.1}
 .shead h2 small{display:block;font-size:14px;font-weight:600;color:var(--muted)}
-#sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px;max-height:430px;overflow:auto;padding:4px;border-radius:16px;background:#0f1a40;border:1px solid var(--line)}
+#sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px;max-height:520px;overflow:auto;padding:6px;border-radius:16px;background:#0f1a40;border:1px solid var(--line)}
 .sbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:2px 6px;padding:8px 10px 6px;border-radius:10px;background:#16245a;min-height:58px;position:relative}
-.sbar::before{content:attr(data-n);position:absolute;top:3px;left:8px;font-size:11px;color:var(--muted);font-weight:700}
+.sbar::before{content:attr(data-n);position:absolute;top:4px;left:9px;font-size:11px;color:var(--muted);font-weight:700}
+.sbar.t{display:block;padding:22px 10px 8px}
+.beats{position:absolute;inset:22px 10px 8px;pointer-events:none;background:repeating-linear-gradient(90deg,rgba(255,255,255,.14) 0 1px,transparent 1px calc(100%/var(--m)))}
+.row{position:relative;height:44px}
+.row.ch{height:50px;border-top:1px dashed rgba(255,255,255,.12)}
+.nt{position:absolute;top:0;height:100%;display:flex;align-items:flex-end;padding:0 0 6px 3px;border-radius:7px}
+.nt.now{background:rgba(255,211,107,.28);box-shadow:inset 0 0 0 2px var(--accent)}
+.lb{position:relative;font-weight:900;font-size:22px;line-height:1;padding-top:9px}
+.lb i{position:absolute;top:0;left:50%;transform:translateX(-50%);font-style:normal;font-size:13px;line-height:.6;letter-spacing:1px;white-space:nowrap}
+.o0{color:#fff}.o1{color:#8fd3ff}.o2{color:#ffd36b}
+.ch .lb{font-size:14px;padding-top:6px}.ch .lb i{font-size:10px}
+.stk{display:flex;flex-direction:column;align-items:center;gap:0}
+.hold{flex:1;align-self:center;height:3px;border-radius:2px;background:currentColor;opacity:.45;margin:12px 4px 0 3px;min-width:6px;color:#fff}
+.ch .hold{margin-top:20px;opacity:.3}
 .g{display:flex;flex-direction:column;align-items:center;padding:12px 3px 2px;border-radius:6px;line-height:1}
-.g.now{background:var(--accent);color:#14204a}
-.n{position:relative;font-weight:900;font-size:20px;padding-top:6px}
-.n i{position:absolute;top:-1px;left:50%;transform:translateX(-50%);font-style:normal;font-size:9px;letter-spacing:1px;white-space:nowrap}
-.n.c{font-size:15px;color:#9fb4ff}.g.now .n.c{color:#2a3c84}
+.g.now{background:rgba(255,211,107,.28)}
+.key{margin:0 0 10px;color:var(--muted);font-size:14px;max-width:none}
+.key .lb{font-size:16px;padding-top:7px}.key .lb i{font-size:11px}
 #sheet:empty::after{content:"No notes in this mode.";color:var(--muted);padding:12px}
 </style>
 <section class="sheet" aria-labelledby="shtitle">
   <div class="shead"><h2 id="shtitle">Song sheet<small id="shsub"></small></h2>
     <div class="seg" id="labels2"><button data-v="num">1 2 3</button><button data-v="letter">C D E</button></div>
-    <button class="btn" id="shcopy">Copy</button></div>
+    <button class="btn" id="shcopy">Copy as tab</button></div>
+  <p class="key">Read left to right. <span class="lb o0">5</span> middle notes &nbsp; <span class="lb o1">5<i>•</i></span> one dot = an octave up &nbsp; <span class="lb o2">1<i>••</i></span> two dots = two up. Faint lines mark the beats, a bar after a note means keep it ringing, and in Full mode the chords sit on the lower row.</p>
   <div id="sheet"></div>
 </section>
 <section class="help">
@@ -274,17 +287,20 @@ function autoCh(song){
 }
 
 /* number tabs: 1-7, ° or ' per octave up, - holds a beat, _ halves, (1 3 5) together, 0 rests */
-const TAB_RE=/^([1-7])([°'’•*^]*)(-*)(_*)$|^([A-G])(\d)(-*)(_*)$/i;
+const TAB_RE=/^([1-7])([°'’•*^]*)(-*)(_*)(\.?)$|^([A-G])(\d)(-*)(_*)(\.?)$/i;
 function parseTab(txt,bpm){
   const spb=60/bpm,ev=[],bad=[];let b=0,lastDur=0,prev=[],grp=null;
   const toks=txt.replace(/[()]/g,' $& ').split(/\s+/).filter(t=>t&&t!=='|'&&t!=='/');
   const note=t=>{const m=t.match(TAB_RE);if(!m)return null;
-    if(m[1])return{m:60+[0,2,4,5,7,9,11][m[1]-1]+12*m[2].length,dur:(1+m[3].length)/2**m[4].length};
-    return{m:nm(m[5].toUpperCase()+m[6]),dur:(1+m[7].length)/2**m[8].length}};
+    if(m[1])return{m:60+[0,2,4,5,7,9,11][m[1]-1]+12*m[2].length,dur:(1+m[3].length)/2**m[4].length*(m[5]?1.5:1)};
+    return{m:nm(m[6].toUpperCase()+m[7]),dur:(1+m[8].length)/2**m[9].length*(m[10]?1.5:1)}};
+  let gDur=0,afterGrp=false;
   for(const t of toks){
     if(t==='('){grp=[];continue}
     if(t===')'){if(grp&&grp.length){const dur=Math.max(...grp.map(n=>n.dur)),top=Math.max(...grp.map(n=>n.m));
-      prev=grp.map(n=>({t:b*spb,d:dur*spb,m:n.m,mel:n.m===top}));ev.push(...prev);b+=dur}grp=null;continue}
+      prev=grp.map(n=>({t:b*spb,d:dur*spb,m:n.m,mel:n.m===top}));ev.push(...prev);b+=dur;gDur=dur;afterGrp=true}grp=null;continue}
+    if(afterGrp&&/^(_+\.?|\.)$/.test(t)){const u=(t.match(/_/g)||[]).length,nd=gDur/2**u*(t.endsWith('.')?1.5:1);b+=nd-gDur;gDur=nd;prev.forEach(e=>e.d=nd*spb);afterGrp=false;continue}
+    afterGrp=false;
     if(/^-+$/.test(t)){b+=t.length;prev.forEach(e=>e.d+=t.length*spb);continue}
     if(/^[0xr]$/i.test(t)){b+=1;prev=[];continue}
     const n=note(t);if(!n){bad.push(t);continue}
@@ -675,34 +691,59 @@ function noteLab(m){
   if(S.labels==='num')return{t:String(DEG[m%12]),dots};
   const r=m+S.tune;return{t:NAMES[((r%12)+12)%12],dots};
 }
+function labEl(m){const L=noteLab(m),s=document.createElement('span');s.className='lb o'+Math.min(2,Math.max(0,L.dots));s.textContent=L.t;
+  if(L.dots>0){const d=document.createElement('i');d.textContent='•'.repeat(L.dots);s.appendChild(d)}return s}
 function buildSheet(){
-  const box=$('#sheet'),meta=curMeta();box.textContent='';sheetEls=[];nowG=-1;
-  $('#shsub').textContent=meta.name+(meta.meter&&meta.bpm?' · '+meta.meter+' beats a bar':'')+' · '+({full:'melody and chords',melody:'melody only',chords:'chords only'})[S.mode];
-  const spb=meta.bpm?60/meta.bpm:0;let bar=null,barKey=null;
-  groups.forEach((g,i)=>{
-    const key=meta.meter&&spb?Math.floor((g.t/spb+meta.shift)/meta.meter+1e-6):Math.floor(i/8);
-    if(key!==barKey){barKey=key;bar=document.createElement('div');bar.className='sbar';bar.dataset.n=String(key+1);box.appendChild(bar)}
-    const el=document.createElement('span');el.className='g';
-    [...g.ev].sort((a,b)=>b.m-a.m).forEach(e=>{const L=noteLab(e.m),n=document.createElement('span');n.className='n'+(e.mel||S.mode==='chords'?'':' c');n.textContent=L.t;
-      if(L.dots>0){const d=document.createElement('i');d.textContent='•'.repeat(L.dots);n.appendChild(d)}el.appendChild(n)});
-    bar.appendChild(el);sheetEls.push(el);
+  const box=$('#sheet'),meta=curMeta();box.textContent='';sheetEls=groups.map(()=>[]);nowG=-1;
+  const spb=meta.bpm?60/meta.bpm:0,timed=!!(meta.meter&&spb);
+  $('#shsub').textContent=meta.name+(timed?' · '+meta.meter+' beats a bar':'')+' · '+({full:'melody and chords',melody:'melody only',chords:'chords only'})[S.mode];
+  if(!timed){let bar=null;
+    groups.forEach((g,i)=>{if(i%8===0){bar=document.createElement('div');bar.className='sbar';bar.dataset.n=String(i/8+1);box.appendChild(bar)}
+      const el=document.createElement('span');el.className='g';[...g.ev].sort((a,b)=>b.m-a.m).forEach(e=>el.appendChild(labEl(e.m)));bar.appendChild(el);sheetEls[i].push(el)});
+    return}
+  const M=meta.meter,beat=t=>t/spb+meta.shift,split=S.mode==='full';
+  const nb=groups.length?Math.floor(beat(groups[groups.length-1].t)/M+1e-6)+1:0,bars=[];
+  for(let k=0;k<nb;k++){const b=document.createElement('div');b.className='sbar t';b.dataset.n=String(k+1);b.style.setProperty('--m',M);
+    const bt=document.createElement('div');bt.className='beats';const r1=document.createElement('div');r1.className='row';b.append(bt,r1);
+    let r2=null;if(split){r2=document.createElement('div');r2.className='row ch';b.appendChild(r2)}box.appendChild(b);bars.push({r1,r2})}
+  const seqs={mel:[],ch:[]};
+  groups.forEach((g,i)=>{const mel=split?g.ev.filter(e=>e.mel):g.ev,ch=split?g.ev.filter(e=>!e.mel):[];
+    if(mel.length)seqs.mel.push({i,t:g.t,ns:mel});if(ch.length)seqs.ch.push({i,t:g.t,ns:ch})});
+  for(const key of ['mel','ch'])seqs[key].forEach((it,j,seq)=>{
+    const b0=beat(it.t),next=j+1<seq.length?beat(seq[j+1].t):Infinity,len=Math.max(...it.ns.map(e=>e.d/spb)),end=Math.min(b0+len,next);
+    let k=Math.floor(b0/M+1e-6),s0=b0,first=true;
+    while(s0<end-1e-6&&bars[k]){
+      const e2=Math.min(end,(k+1)*M),row=key==='mel'?bars[k].r1:bars[k].r2,el=document.createElement('span');
+      el.className='nt';el.style.left=((s0-k*M)/M*100)+'%';el.style.width=((e2-s0)/M*100)+'%';
+      if(first){if(it.ns.length>1){const st=document.createElement('span');st.className='stk';[...it.ns].sort((a,b)=>b.m-a.m).forEach(e=>st.appendChild(labEl(e.m)));el.appendChild(st)}else el.appendChild(labEl(it.ns[0].m))}
+      if(!first||end-b0>1.01){const h=document.createElement('span');h.className='hold';el.appendChild(h)}
+      row.appendChild(el);sheetEls[it.i].push(el);first=false;s0=e2;k++;
+    }
   });
 }
 function sheetText(){
-  const out=[];for(const bar of $('#sheet').children){
-    out.push([...bar.children].map(g=>{const ns=[...g.children].map(n=>n.firstChild.textContent+'°'.repeat(n.querySelector('i')?n.querySelector('i').textContent.length:0));return ns.length>1?'('+ns.reverse().join(' ')+')':ns[0]}).join(' '))}
-  const lines=[];for(let i=0;i<out.length;i+=4)lines.push(out.slice(i,i+4).join(' | '));
-  return curMeta().name+'\n'+lines.join('\n');
+  const meta=curMeta(),spb=meta.bpm?60/meta.bpm:0;
+  const lab=m=>DEG[m%12]+'°'.repeat(Math.max(0,Math.floor(m/12)-5));
+  const tok=g=>{const ns=[...new Set(g.ev.map(e=>e.m))].sort((a,b)=>a-b).map(lab);return ns.length>1?'('+ns.join(' ')+')':ns[0]};
+  if(!spb)return groups.map(tok).join(' ');
+  const enc=d=>{for(const[v,suf]of[[1,''],[1.5,'.'],[.5,'_'],[.75,'_.'],[.25,'__'],[.375,'__.']]){const r=d-v;if(r>-1e-9&&Math.abs(r-Math.round(r))<1e-9)return{suf,n:Math.round(r)}}return{suf:'',n:Math.max(0,Math.round(d)-1)}};
+  const M=meta.meter||4,q=t=>Math.round((t/spb+(meta.shift||0))*4)/4,parts=[];let last=null,n=0;
+  groups.forEach((g,i)=>{
+    const b0=q(g.t),nx=i+1<groups.length?q(groups[i+1].t):b0+Math.max(.25,Math.round(Math.max(...g.ev.map(e=>e.d/spb))*4)/4);
+    const bar=Math.floor(b0/M+1e-6);if(last!==null&&bar!==last){n++;parts.push(n%4===0?'\n':'|')}last=bar;
+    const{suf,n:h}=enc(Math.max(.25,nx-b0));parts.push(tok(g)+suf+' -'.repeat(h));
+  });
+  return parts.join(' ').replace(/ ?\n ?/g,'\n');
 }
 function sheetNow(){
-  let i=-1;if(playing||waiting||time>0){i=S.wait?Math.min(gi,groups.length-1):0;if(!S.wait){i=-1;for(let k=0;k<groups.length&&groups[k].t<=time+.05;k++)i=k}}
+  let i=-1;if(playing||waiting||time>0){if(S.wait)i=Math.min(gi,groups.length-1);else for(let k=0;k<groups.length&&groups[k].t<=time+.05;k++)i=k}
   if(i===nowG)return;
-  if(sheetEls[nowG])sheetEls[nowG].classList.remove('now');nowG=i;
-  const el=sheetEls[i];if(!el)return;el.classList.add('now');
-  const box=$('#sheet'),bar=el.parentElement;
+  (sheetEls[nowG]||[]).forEach(e=>e.classList.remove('now'));nowG=i;
+  const els=sheetEls[i]||[];els.forEach(e=>e.classList.add('now'));if(!els[0])return;
+  const box=$('#sheet'),bar=els[0].closest('.sbar');
   if(bar.offsetTop<box.scrollTop||bar.offsetTop+bar.offsetHeight>box.scrollTop+box.clientHeight)box.scrollTop=bar.offsetTop-8;
 }
-$('#shcopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(sheetText());$('#shcopy').textContent='Copied'}catch(e){$('#shcopy').textContent='Copy blocked'}setTimeout(()=>$('#shcopy').textContent='Copy',1500)});
+$('#shcopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(sheetText());$('#shcopy').textContent='Copied'}catch(e){$('#shcopy').textContent='Copy blocked'}setTimeout(()=>$('#shcopy').textContent='Copy as tab',1500)});
 
 /* stage mode: full-screen lanes to prop in front of a real kalimba */
 const lx=i=>stageOn&&S.stMirror?16-i:i;
