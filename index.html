@@ -935,10 +935,19 @@ $('#libdel').addEventListener('click',()=>{
   const b=$('#libdel');if(Date.now()-delArm>3000){delArm=Date.now();b.textContent='Tap again to delete';setTimeout(()=>{b.textContent='Delete'},3000);return}
   const id=String(S.song).slice(4);lib=lib.filter(x=>x.id!==id);libSave();custom=null;S.song=0;save();b.textContent='Delete';delArm=0;songOptions();loadSong();setMsg('Song deleted from My songs.');
 });
-$('#libexp').addEventListener('click',()=>{
+let dlNs=null,inViewer=false;
+try{if(window.claude&&typeof window.claude.use==='function'){inViewer=true;window.claude.use('downloads').then(x=>{dlNs=x}).catch(()=>{})}}catch(e){}
+$('#libexp').addEventListener('click',async()=>{
   if(!lib.length){setMsg('No saved songs yet. Upload, paste or read one first.');return}
-  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({kalimbaTrainer:1,songs:lib})],{type:'application/json'}));a.download='my-kalimba-songs.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}catch(e){}
-  setMsg('Backup saved as my-kalimba-songs.json. If nothing downloaded, this viewer blocks downloads: use your GitHub Pages link. To restore, pick the file with Upload sheet music.');
+  const json=JSON.stringify({kalimbaTrainer:1,songs:lib}),name='my-kalimba-songs.json',ok='Backup saved as '+name+'. To restore it on another device, pick the file with Upload sheet music.';
+  if(inViewer){
+    if(!dlNs){setMsg('Saving files isn’t available in this view. Open your GitHub Pages link to back up.');return}
+    try{await dlNs.save({filename:name,data:json});setMsg(ok)}
+    catch(e){const c=e&&e.code;setMsg(c==='declined'?'Backup cancelled.':c==='host_unavailable'?'This app can’t save files. Open the page in a browser to back up.':c==='rate_limited'?'A save is already waiting for you. Try again in a moment.':'The backup couldn’t be saved here.')}
+    return;
+  }
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);setMsg(ok)}
+  catch(e){setMsg('The backup couldn’t be saved.')}
 });
 
 /* controls */
