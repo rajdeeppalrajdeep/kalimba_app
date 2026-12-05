@@ -58,10 +58,10 @@ button,select,input{font:inherit;color:inherit}
   <label>Song name<input id="tabname" value="My tab"></label>
   <label>Tempo (beats per minute)<input id="tabbpm" type="number" min="30" max="240" value="90"></label>
   <button class="btn big" id="tabload">Load tab</button>
-  <div class="chartrow"><label class="btn file">Read chart screenshots<input id="chartimg" type="file" accept="image/*" multiple></label><button class="btn" id="chartclear" hidden>Start over</button><label class="chk"><input type="checkbox" id="keepempty"> Keep the empty bar at the top of each column</label></div>
+  <div class="chartrow"><label class="btn file">Read chart screenshots<input id="chartimg" type="file" accept="image/*" multiple></label><button class="btn" id="chartclear" hidden>Start over</button><label class="chk"><input type="checkbox" id="keepempty"> Keep the empty bar at the top of each column</label><label class="chk">Chart tuned in <select id="charttune" class="sel"><option value="C">C (has F)</option><option value="G">G (has F♯)</option></select></label></div>
   <p id="chartstat" role="status"></p>
   <p>Each number is one beat. Add <b>°</b> or <b>'</b> for each octave up (5° is the dotted 5), <b>-</b> to hold a beat (5- or 5 -), <b>_</b> for half a beat (3_), <b>.</b> for a dotted note (5. is 1½ beats, 5_. is ¾), brackets to play together (1 3 5), and <b>0</b> for a rest. Letters work too: C5, E4.</p>
-  <p>Have a 17-key chart with dots on the tines? Read its screenshots, or paste one with Ctrl/⌘+V while this panel is open; pasted screenshots join on in order. The tab it writes counts one step per number, so hold marks (-) carry the rhythm.</p>
+  <p>Have a 17-key chart with dots on the tines (kalimbasongs, KTabS, many tab PDFs)? Upload the PDF with Upload sheet music, or read its screenshots, or paste one with Ctrl/⌘+V while this panel is open; pasted screenshots join on in order. The tab it writes counts one step per number, so hold marks (-) carry the rhythm.</p>
 </section>
 
 <style>
@@ -567,8 +567,9 @@ function readChart(img,opts){
   opts=opts||{};
   const {data,width:W,height:H}=img;
   const px=(x,y)=>{const i=(y*W+x)*4;return[data[i],data[i+1],data[i+2]]};
-  const isRed=(x,y)=>{const[r,g,b]=px(x,y);return r>150&&g<90&&b<90};
-  const isDark=(x,y)=>{const[r,g,b]=px(x,y);return Math.max(r,g,b)<90};
+  const isRed=(x,y)=>{const[r,g,b]=px(x,y),hi=Math.max(r,g,b);return hi>120&&hi-Math.min(r,g,b)>90};
+  const isDark=(x,y)=>{const[r,g,b]=px(x,y),hi=Math.max(r,g,b);return hi<90&&hi-Math.min(r,g,b)<45};
+  const isInk=(x,y)=>{const[r,g,b]=px(x,y),hi=Math.max(r,g,b);return hi<175&&hi-Math.min(r,g,b)<45};
   const isWhite=(x,y)=>{const[r,g,b]=px(x,y);return Math.min(r,g,b)>236};
   /* 1. red tine columns */
   const runs=[];let start=-1;
@@ -590,13 +591,13 @@ function readChart(img,opts){
   }
   if(!panels.length)return{error:'Couldn’t find a kalimba chart grid in that image.'};
   panels.sort((a,b)=>a.x0-b.x0);
-  const notes=[];let barBase=0,bars=0;
+  const notes=[],rows=[];let barBase=0,bars=0,rowsBad=false;
   for(const p of panels){
     /* 3. bar lines: rows that are dark across most of the panel */
     const lines=[];
     for(let y=Math.max(0,p.y0-6);y<=Math.min(H-1,p.y1);y++){
-      let c=0;for(let x=p.x0;x<=p.x1;x++)if(isDark(x,y))c++;
-      if(c>(p.x1-p.x0)*.96){if(lines.length&&y-lines[lines.length-1].y1<=2)lines[lines.length-1].y1=y;else lines.push({y0:y,y1:y})}
+      let c=0;for(let x=p.x0;x<=p.x1;x++){const[r,g,b]=px(x,y);if(Math.max(r,g,b)<100)c++}
+      if(c>(p.x1-p.x0)*.93){if(lines.length&&y-lines[lines.length-1].y1<=Math.max(2,p.colW*.5))lines[lines.length-1].y1=y;else lines.push({y0:y,y1:y})}
     }
     const ly=lines.map(l=>(l.y0+l.y1)/2).sort((a,b)=>b-a);
     if(ly.length<2)continue;
@@ -616,7 +617,7 @@ function readChart(img,opts){
             found.push({k,y:yc,kind});}
         }
       };
-      scan(isDark,.45,1.25,'black');
+      scan(isDark,.3,1.25,'black');
       scan(isWhite,.3,1.05,'white');
     }
     /* 4. position in bars, bottom line = start */
@@ -628,10 +629,36 @@ function readChart(img,opts){
     });
     const used=opts.keepEmpty?ly.length-1:last+1;
     for(const n of pos)notes.push({k:n.k,kind:n.kind,P:barBase+n.b+n.f});
+    /* 5. rhythm from stems: one line per beat position in the left margin, a flag on its end halves it, a dot above a note makes it dotted */
+    const sx1=Math.round(p.x0-2),sx0=Math.round(p.x0-1.2*r),stems=[];
+    if(sx0>2)for(let y=Math.round(ly[ly.length-1])-2;y<=Math.round(ly[0])+2;y++){
+      let c=0;for(let x=sx0;x<=sx1;x++)if(isInk(x,y))c++;
+      if(c>(sx1-sx0+1)*.8){const l=stems[stems.length-1];if(l&&y-l.y1<=1)l.y1=y;else stems.push({y0:y,y1:y,ns:[]})}
+    }
+    for(const st of stems){
+      st.y=Math.round((st.y0+st.y1)/2);let L=sx1;while(L>1&&(isInk(L-1,st.y)||isInk(L-1,st.y-1)||isInk(L-1,st.y+1)))L--;
+      const yy=st.y-Math.max(2,Math.round(r*.13));let runs=0,on=false;
+      for(let x=L;x<=Math.round(L+1.2*r);x++){const d=isInk(x,yy);if(d&&!on)runs++;on=d}
+      st.flags=runs;
+    }
+    let assigned=0;
+    for(const n of pos){
+      let best=null,bd=r*.7;for(const st of stems){const d=Math.abs(st.y-n.y);if(d<bd){bd=d;best=st}}
+      if(!best)continue;assigned++;
+      const xc=Math.round(p.cx(n.k));let dot=0;
+      for(let y=Math.round(n.y-.7*r);y<=Math.round(n.y-.33*r);y++)for(let x=Math.round(xc-.15*r);x<=Math.round(xc+.2*r);x++)if(isDark(x,y))dot++;
+      best.ns.push({k:n.k,white:n.kind==='white',dot:dot>=3,b:n.b});
+    }
+    const rowsOk=stems.length>0&&assigned>=pos.length*.9;
+    for(const st of stems.filter(x=>x.ns.length).sort((a,b)=>b.y-a.y)){
+      let dur=st.ns.some(x=>x.white)?2:1;dur/=2**Math.min(3,st.flags);if(st.ns.some(x=>x.dot))dur*=1.5;
+      rows.push({bar:barBase+st.ns[0].b,dur,ks:[...new Set(st.ns.map(x=>x.k))]});
+    }
+    if(!rowsOk)rowsBad=true;
     barBase+=used;bars+=used;
   }
   if(!notes.length)return{error:'Found the grid but no notes on it.'};
-  return{panels:panels.length,bars,notes};
+  return{panels:panels.length,bars,notes,rows,rowsOk:!rowsBad&&rows.length>0};
 }
 /* join one or more read charts into timed events on a step grid */
 function chartEvents(charts){
@@ -671,20 +698,76 @@ async function imgData(blob){
     const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);return g.getImageData(0,0,c.width,c.height)}
   finally{URL.revokeObjectURL(url)}
 }
+const encDur=d=>{for(const[v,suf]of[[1,''],[1.5,'.'],[.5,'_'],[.75,'_.'],[.25,'__'],[.375,'__.'],[.125,'___']]){const r=d-v;if(r>-1e-9&&Math.abs(r-Math.round(r))<1e-9)return{suf,n:Math.round(r)}}return{suf:'',n:Math.max(0,Math.round(d)-1)}};
+/* turn read charts into a tab: rhythm from stems when every page has them, otherwise from spacing */
+function chartsToSong(cs,tuning){
+  const toM=k=>{let m=LANES[k];if(tuning==='G'&&m%12===5)m++;return m};
+  let evs=[],meter,shift,bpm,mode;
+  let byBar=[],sums=[],ok=cs.every(c=>c.rowsOk);
+  if(ok){
+    let gb=0;for(const c of cs){for(let k=0;k<c.bars;k++)byBar.push([]);for(const r of c.rows)byBar[gb+r.bar].push(r);gb+=c.bars}
+    sums=byBar.map(rs=>rs.reduce((s,r)=>s+r.dur,0));
+    const mid=sums.slice(1,-1).filter(x=>x>0),cnt={};mid.forEach(x=>{const k=Math.round(x*2)/2;cnt[k]=(cnt[k]||0)+1});
+    meter=+Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]||4;
+    ok=mid.length>=2&&mid.filter(x=>Math.abs(x-meter)<.01).length>=mid.length*.45&&mid.filter(x=>Math.abs(x-meter)<=.5).length>=mid.length*.75;
+  }
+  if(ok){
+    mode='rhythm';
+    let b=0;byBar.forEach((rs,i)=>{let s=0;for(const r of rs){evs.push({b:b+s,d:r.dur,ms:r.ks.map(toM)});s+=r.dur}b+=i===0&&s<meter&&s>0?s:Math.max(s,meter)});
+    shift=sums[0]>0&&sums[0]<meter?meter-sums[0]:0;bpm=120;
+  }else{
+    mode='spacing';const r=chartEvents(cs);meter=r.steps;shift=r.lead;bpm=r.steps>=6?180:100;
+    r.events.forEach((e,i)=>evs.push({b:e.n,d:i+1<r.events.length?r.events[i+1].n-e.n:Math.max(1,Math.round(r.steps/3)),ms:e.ks.map(toM)}));
+  }
+  let best=-1,tr=0;for(let s=-12;s<=12;s++){let c=0;for(const e of evs)for(const m of e.ms)if(LANE_OF.has(m+s))c++;if(c>best||(c===best&&Math.abs(s)<Math.abs(tr))){best=c;tr=s}}
+  let total=0,kept=0;evs=evs.map(e=>{total+=e.ms.length;const ms=[...new Set(e.ms.map(m=>m+tr))].filter(m=>LANE_OF.has(m));kept+=ms.length;return{...e,ms}}).filter(e=>e.ms.length);
+  const lab=m=>DEG[m%12]+'°'.repeat(Math.max(0,Math.floor(m/12)-5)),parts=[];let last=null,nb=0;
+  evs.forEach((e,i)=>{
+    const d=i+1<evs.length?evs[i+1].b-e.b:e.d,bar=Math.floor((e.b+shift)/meter+1e-6);
+    if(last!==null&&bar!==last){nb++;parts.push(nb%4===0?'\n':'|')}last=bar;
+    const ms=e.ms.sort((a,b)=>a-b),{suf,n}=encDur(Math.max(.125,d));
+    parts.push((ms.length>1?'('+ms.map(lab).join(' ')+')':lab(ms[0]))+suf+' -'.repeat(n));
+  });
+  return{txt:parts.join(' ').replace(/ ?\n ?/g,'\n'),bpm,meter,shift,mode,tr,count:total,dropped:total-kept,bars:cs.reduce((s,c)=>s+c.bars,0)};
+}
+async function finishCharts(name,src){
+  const st=$('#chartstat'),r=chartsToSong(charts,$('#charttune').value);
+  const saved={txt:r.txt,bpm:r.bpm,name:name||'Chart import',meter:r.meter,shift:r.shift};
+  $('#tabtxt').value=saved.txt;$('#tabbpm').value=r.bpm;$('#tabname').value=saved.name;
+  if(loadTab(saved,false))try{localStorage.setItem('kalimba-tab',JSON.stringify(saved))}catch(e){}
+  $('#chartclear').hidden=false;
+  st.textContent='Read '+r.count+' notes from '+src+': '+r.bars+' bars, '+(r.mode==='rhythm'?'rhythm from the note stems ('+r.meter+' beats a bar)':r.meter+' steps per bar')+(r.tr?', moved '+(r.tr>0?'up ':'down ')+Math.abs(r.tr)+' semitones to fit a C kalimba':'')+(r.dropped?', '+r.dropped+' notes left out':'')+'. Saved to My songs; check it by ear and fix any note in the tab.';
+}
 async function addCharts(blobs,replace){
   const st=$('#chartstat');st.textContent='Reading…';
   try{
     if(replace)charts=[];
     for(const b of blobs){const r=readChart(await imgData(b),{keepEmpty:$('#keepempty').checked});if(r.error){st.textContent=r.error;return}charts.push(r)}
-    const r=chartEvents(charts),bpm=r.steps>=6?180:100;
-    const saved={txt:eventsToTab(r),bpm,name:'Chart import',meter:r.steps,shift:r.lead};
-    $('#tabtxt').value=saved.txt;$('#tabbpm').value=bpm;$('#tabname').value=saved.name;
-    if(loadTab(saved,false))try{localStorage.setItem('kalimba-tab',JSON.stringify(saved))}catch(e){}
-    $('#chartclear').hidden=false;
-    st.textContent='Read '+r.count+' notes from '+charts.length+' screenshot'+(charts.length>1?'s':'')+': '+r.bars+' bars, '+r.steps+' steps per bar. It’s loaded; check it by ear and fix any note in the tab.';
+    await finishCharts('Chart import',charts.length+' screenshot'+(charts.length>1?'s':''));
   }catch(err){st.textContent='Couldn’t read that image.'}
 }
+let pdfjsP=null;
+function loadPdfjs(){
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  if(!pdfjsP)pdfjsP=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload=()=>{const L=window.pdfjsLib;if(!L){rej(Error('The PDF reader didn’t load.'));return}L.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';res(L)};
+    sc.onerror=()=>{pdfjsP=null;rej(Error('Couldn’t load the PDF reader. Check your connection and try again.'))};document.head.appendChild(sc)});
+  return pdfjsP;
+}
+async function readPdf(f){
+  setMsg('Opening the PDF…');const L=await loadPdfjs();
+  const doc=await L.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise,pages=[];let text='';
+  for(let i=1;i<=doc.numPages;i++){
+    setMsg('Reading page '+i+' of '+doc.numPages+'…');
+    const pg=await doc.getPage(i),vp=pg.getViewport({scale:Math.min(3,1200/pg.getViewport({scale:1}).width)}),c=document.createElement('canvas');
+    c.width=Math.round(vp.width);c.height=Math.round(vp.height);const g=c.getContext('2d',{willReadFrequently:true});g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+    await pg.render({canvasContext:g,viewport:vp}).promise;pages.push(g.getImageData(0,0,c.width,c.height));
+    try{text+=(await pg.getTextContent()).items.map(x=>x.str).join(' ')+'\n'}catch(e){}
+  }
+  return{pages,text};
+}
 $('#chartimg').addEventListener('change',e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));if(fs.length)addCharts(fs,true);e.target.value=''});
+$('#charttune').addEventListener('change',()=>{if(charts.length)finishCharts($('#tabname').value,charts.length+' page'+(charts.length>1?'s':''))});
 $('#chartclear').addEventListener('click',()=>{charts=[];$('#chartclear').hidden=true;$('#chartstat').textContent='Cleared. The next screenshot starts a new song.'});
 document.addEventListener('paste',e=>{
   if($('#tabpanel').hidden)return;
@@ -996,7 +1079,14 @@ $('#midi').addEventListener('change',async e=>{
     if(ext==='json'){const data=JSON.parse(await f.text());if(!data||!Array.isArray(data.songs))throw Error('That isn’t a Kalimba Trainer backup file.');
       let n=0;for(const x of data.songs){if(!x||!x.name||!Array.isArray(x.ev))continue;const i=lib.findIndex(y=>y.name===x.name);if(i>=0)lib[i]={...x,id:lib[i].id};else lib.push({...x,id:x.id||Date.now().toString(36)+n});n++}
       libSave();songOptions();setMsg('Restored '+n+' song'+(n===1?'':'s')+' into My songs.');return}
-    if(ext==='pdf'){setMsg('PDFs of printed music can’t be read here yet. Open the PDF in MuseScore 4 (File › Import PDF) or the free Audiveris app, export MusicXML, then upload that.');return}
+    if(ext==='pdf'){
+      const{pages,text}=await readPdf(f),found=[];
+      for(const im of pages){const c=readChart(im,{keepEmpty:$('#keepempty').checked});if(!c.error)found.push(c)}
+      if(!found.length){setMsg('That PDF doesn’t contain a 17-key kalimba chart I can read. For printed sheet music, open it in MuseScore 4 (File › Import PDF) or the free Audiveris app, export MusicXML, then upload that.');return}
+      const hay=text+' '+f.name.replace(/_/g,' ');if(/\bG\s*major\b/i.test(hay))$('#charttune').value='G';else if(/\bC\s*major\b/i.test(hay))$('#charttune').value='C';
+      charts=found;const p=$('#tabpanel');if(p.hidden){p.hidden=false;$('#tabbtn').setAttribute('aria-expanded','true')}
+      await finishCharts(f.name.replace(/\.pdf$/i,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim(),found.length+' PDF page'+(found.length>1?'s':''));
+      setMsg($('#chartstat').textContent);return}
     if(f.type.startsWith('image/')){const c=readChart(await imgData(f),{});
       if(c.error){setMsg('That picture isn’t a kalimba chart I can read. For printed sheet music, convert it to MusicXML with MuseScore 4 or Audiveris, then upload that.');return}
       charts=[];await addCharts([f],true);return}
