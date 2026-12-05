@@ -35,8 +35,10 @@ button,select,input{font:inherit;color:inherit}
 <header class="top">
   <h1>Kalimba Trainer <small>17-key, falling notes</small></h1>
   <select id="song" class="sel" aria-label="Song"></select>
+  <button class="btn" id="libdel" hidden>Delete</button>
   <button class="btn" id="tabbtn" aria-expanded="false" aria-controls="tabpanel">Paste a tab</button>
-  <label class="btn file">Upload sheet music<input id="midi" type="file" accept=".musicxml,.xml,.mxl,.mscz,.mscx,.mid,.midi,.pdf,image/*,audio/midi"></label>
+  <label class="btn file">Upload sheet music<input id="midi" type="file" accept=".musicxml,.xml,.mxl,.mscz,.mscx,.mid,.midi,.json,.pdf,image/*,audio/midi"></label>
+  <button class="btn" id="libexp">Back up my songs</button>
 </header>
 <style>
 .tabp{max-width:1240px;margin:0 auto 14px;padding:16px max(3vw,12px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:12px 18px}
@@ -198,6 +200,7 @@ body.staged .stbar.hide{opacity:0;pointer-events:none}
 <section class="help">
   <p><b>Wait for me</b> stops each note on the line until you hit it, using the on-screen tines, your keyboard or (if the mic is on) your real kalimba. Otherwise notes keep falling and you score points for each one you hit in time.</p>
   <p>Keyboard: <kbd>Z</kbd>–<kbd>M</kbd> for 1–7, <kbd>A</kbd>–<kbd>J</kbd> for the dotted 1–7, <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> for the top three. <kbd>Space</kbd> plays or pauses.</p>
+  <p><b>My songs:</b> anything you upload, paste or read from a chart is saved in this browser and listed under My songs in the song menu. <b>Back up my songs</b> saves them to a file you can load on another device with Upload sheet music.</p>
   <p><b>Upload sheet music</b> takes MusicXML (.musicxml, .mxl), MuseScore (.mscz) and MIDI files. It moves the song to the octave that fits the most tines and drops notes a C-major kalimba can't play. For a PDF or photo of printed music, convert it to MusicXML first (MuseScore 4 can import PDFs, or use the free Audiveris app). Upload sheet music to the octave that fits the most tines and drops notes a C-major kalimba can't play. Paste a tab loads any arrangement you've written in number notation, and the page remembers it. The built-in songs are simple public-domain arrangements.</p>
 </section>
 
@@ -381,7 +384,7 @@ function prep(){
   setMsg('');hud();buildSheet();
 }
 function loadSong(){
-  ev=S.song==='custom'&&custom?custom.ev:compile(SONGS[+S.song]||SONGS[0]);
+  ev=isCustom()&&custom?custom.ev:compile(SONGS[+S.song]||SONGS[0]);
   setPlaying(false);prep();
 }
 function setPlaying(p){
@@ -692,7 +695,7 @@ document.addEventListener('paste',e=>{
 /* song sheet */
 let sheetEls=[],nowG=-1;
 function curMeta(){
-  if(S.song==='custom'&&custom)return{name:custom.name,bpm:custom.bpm,meter:custom.meter,shift:custom.shift||0};
+  if(isCustom()&&custom)return{name:custom.name,bpm:custom.bpm,meter:custom.meter,shift:custom.shift||0};
   const s=SONGS[+S.song]||SONGS[0];return{name:s.name,bpm:s.bpm,meter:s.meter||4,shift:s.pick?(s.meter||4)-s.pick:0};
 }
 function noteLab(m){
@@ -914,14 +917,39 @@ function scoreToSong(sc,fname){
   return{r,song:{name:sc.title||fname.replace(/\.[^.]+$/,''),ev:r.ev,bpm:sc.bpm,meter:sc.meter,shift:b0+(sc.pick?sc.meter-sc.pick:0)}};
 }
 
+/* my songs: kept in this browser */
+const LIBKEY='kalimba-library';
+let lib=[];try{lib=JSON.parse(localStorage.getItem(LIBKEY)||'[]')||[]}catch(e){lib=[]}
+function isCustom(){return S.song==='custom'||String(S.song).startsWith('lib:')}
+function libSave(){try{localStorage.setItem(LIBKEY,JSON.stringify(lib));return true}catch(e){setMsg('Couldn’t save to this browser’s storage (it may be full or blocked).');return false}}
+const pack=c=>({id:c.id||Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:c.name,bpm:c.bpm||0,meter:c.meter||0,shift:c.shift||0,ev:c.ev.map(e=>[+e.t.toFixed(3),+e.d.toFixed(3),e.m,e.mel?1:0])});
+const unpack=x=>({id:x.id,name:x.name,bpm:x.bpm,meter:x.meter,shift:x.shift,ev:x.ev.map(a=>({t:a[0],d:a[1],m:a[2],mel:!!a[3]}))});
+function fromLib(id){const x=lib.find(y=>y.id===id);return x?unpack(x):null}
+function keepCustom(){
+  const p=pack(custom),i=lib.findIndex(x=>x.name===custom.name);
+  if(i>=0){p.id=lib[i].id;lib[i]=p}else lib.push(p);
+  custom.id=p.id;S.song=libSave()?'lib:'+p.id:'custom';save();
+}
+let delArm=0;
+$('#libdel').addEventListener('click',()=>{
+  const b=$('#libdel');if(Date.now()-delArm>3000){delArm=Date.now();b.textContent='Tap again to delete';setTimeout(()=>{b.textContent='Delete'},3000);return}
+  const id=String(S.song).slice(4);lib=lib.filter(x=>x.id!==id);libSave();custom=null;S.song=0;save();b.textContent='Delete';delArm=0;songOptions();loadSong();setMsg('Song deleted from My songs.');
+});
+$('#libexp').addEventListener('click',()=>{
+  if(!lib.length){setMsg('No saved songs yet. Upload, paste or read one first.');return}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({kalimbaTrainer:1,songs:lib})],{type:'application/json'}));a.download='my-kalimba-songs.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}catch(e){}
+  setMsg('Backup saved as my-kalimba-songs.json. If nothing downloaded, this viewer blocks downloads: use your GitHub Pages link. To restore, pick the file with Upload sheet music.');
+});
+
 /* controls */
 function songOptions(){
   const sel=$('#song');sel.textContent='';
   const grp=label=>{const g=document.createElement('optgroup');g.label=label;sel.appendChild(g);return g};
   const ge=grp('Easy'),gx=grp('Christmas'),gm=grp('Classics and folk');
   SONGS.forEach((s,i)=>(i<EASY.length?ge:i<EASY.length+XMAS.length?gx:gm).appendChild(new Option(s.name,String(i))));
-  if(custom)grp('Your song').appendChild(new Option(custom.name,'custom'));
-  if(S.song==='custom'&&!custom)S.song=0;sel.value=String(S.song);
+  if(lib.length){const gl=grp('My songs');lib.forEach(x=>gl.appendChild(new Option(x.name,'lib:'+x.id)))}
+  if(S.song==='custom'&&custom)grp('Not saved').appendChild(new Option(custom.name,'custom'));
+  if(isCustom()&&!custom)S.song=0;sel.value=String(S.song);$('#libdel').hidden=!String(S.song).startsWith('lib:');
 }
 function seg(id,key,after){
   const el=$('#'+id),sync=()=>el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S[key])));
@@ -935,7 +963,7 @@ const tsel=$('#tune');
 for(let o=-6;o<=5;o++)tsel.add(new Option(NAMES[(o+12)%12]+(o===0?' (standard)':' ('+(o>0?'+':'')+o+')'),String(o)));
 tsel.value=String(S.tune);
 tsel.addEventListener('change',()=>{S.tune=+tsel.value;save();labels();if(S.labels==='letter')buildSheet()});
-$('#song').addEventListener('change',e=>{S.song=e.target.value==='custom'?'custom':+e.target.value;save();loadSong()});
+$('#song').addEventListener('change',e=>{const v=e.target.value;if(v.startsWith('lib:')){custom=fromLib(v.slice(4));S.song=custom?v:0}else S.song=v==='custom'?'custom':+v;save();songOptions();loadSong()});
 const togglePlay=()=>{if(!playing&&time>endT)prep();setPlaying(!playing);if(playing&&!$('#msg').textContent.startsWith('Listening'))setMsg('')};
 $('#play').addEventListener('click',togglePlay);$('#play2').addEventListener('click',togglePlay);
 $('#restart').addEventListener('click',()=>{prep();setPlaying(true)});
@@ -952,10 +980,13 @@ toggle('sound','sound');
 $('#mic').addEventListener('click',toggleMic);
 $('#midi').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;e.target.value='';
-  const ext=(f.name.split('.').pop()||'').toLowerCase(),done=(r,name,extra)=>{S.song='custom';songOptions();loadSong();
+  const ext=(f.name.split('.').pop()||'').toLowerCase(),done=(r,name,extra)=>{keepCustom();songOptions();loadSong();
     setMsg('Loaded '+r.ev.length+' notes from “'+name+'”'+(r.shift?', moved '+(r.shift>0?'up ':'down ')+Math.abs(r.shift)+' semitones':'')+(r.dropped?'; '+r.dropped+' notes aren’t on a C kalimba and were left out':'')+(extra||''))};
   try{
     if(ext==='mid'||ext==='midi'){const r=fitMidi(parseMidi(await f.arrayBuffer()));custom={name:f.name.replace(/\.midi?$/i,''),ev:r.ev};done(r,custom.name);return}
+    if(ext==='json'){const data=JSON.parse(await f.text());if(!data||!Array.isArray(data.songs))throw Error('That isn’t a Kalimba Trainer backup file.');
+      let n=0;for(const x of data.songs){if(!x||!x.name||!Array.isArray(x.ev))continue;const i=lib.findIndex(y=>y.name===x.name);if(i>=0)lib[i]={...x,id:lib[i].id};else lib.push({...x,id:x.id||Date.now().toString(36)+n});n++}
+      libSave();songOptions();setMsg('Restored '+n+' song'+(n===1?'':'s')+' into My songs.');return}
     if(ext==='pdf'){setMsg('PDFs of printed music can’t be read here yet. Open the PDF in MuseScore 4 (File › Import PDF) or the free Audiveris app, export MusicXML, then upload that.');return}
     if(f.type.startsWith('image/')){const c=readChart(await imgData(f),{});
       if(c.error){setMsg('That picture isn’t a kalimba chart I can read. For printed sheet music, convert it to MusicXML with MuseScore 4 or Audiveris, then upload that.');return}
@@ -971,7 +1002,7 @@ function loadTab(saved,quiet){
   const r=parseTab(saved.txt,saved.bpm);
   if(!r.ev.length){if(!quiet)setMsg('No notes found. Try something like: 1 1 5 5 6 6 5-');return false}
   custom={name:saved.name||'My tab',ev:r.ev,bpm:saved.bpm,meter:saved.meter||0,shift:saved.shift||0};
-  if(!quiet){S.song='custom';save();songOptions();loadSong();
+  if(!quiet){keepCustom();songOptions();loadSong();
     setMsg('Loaded '+r.ev.length+' notes'+(r.bad.length?'; skipped '+r.bad.slice(0,4).join(' ')+(r.bad.length>4?' …':''):'')+(r.offKey?'; '+r.offKey+' notes aren’t on the tines':''))}
   return true;
 }
@@ -989,6 +1020,7 @@ document.addEventListener('keydown',e=>{
   const deg=[0,2,4,5,7,9,11][k%7],m=60+12*Math.floor(k/7)+deg;if(LANE_OF.has(m))input(m,'key');
 });
 
+if(String(S.song).startsWith('lib:')){custom=fromLib(S.song.slice(4));if(!custom)S.song=0}else if(S.song==='custom'&&custom)keepCustom();
 songOptions();labels();loadSong();requestAnimationFrame(frame);
 }
 </script>
