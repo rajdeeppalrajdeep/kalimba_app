@@ -36,7 +36,7 @@ button,select,input{font:inherit;color:inherit}
   <h1>Kalimba Trainer <small>17-key, falling notes</small></h1>
   <select id="song" class="sel" aria-label="Song"></select>
   <button class="btn" id="tabbtn" aria-expanded="false" aria-controls="tabpanel">Paste a tab</button>
-  <label class="btn file">Import MIDI<input id="midi" type="file" accept=".mid,.midi,audio/midi"></label>
+  <label class="btn file">Upload sheet music<input id="midi" type="file" accept=".musicxml,.xml,.mxl,.mscz,.mscx,.mid,.midi,.pdf,image/*,audio/midi"></label>
 </header>
 <style>
 .tabp{max-width:1240px;margin:0 auto 14px;padding:16px max(3vw,12px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:12px 18px}
@@ -198,7 +198,7 @@ body.staged .stbar.hide{opacity:0;pointer-events:none}
 <section class="help">
   <p><b>Wait for me</b> stops each note on the line until you hit it, using the on-screen tines, your keyboard or (if the mic is on) your real kalimba. Otherwise notes keep falling and you score points for each one you hit in time.</p>
   <p>Keyboard: <kbd>Z</kbd>–<kbd>M</kbd> for 1–7, <kbd>A</kbd>–<kbd>J</kbd> for the dotted 1–7, <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> for the top three. <kbd>Space</kbd> plays or pauses.</p>
-  <p>Import MIDI shifts the file to the octave that fits the most tines and drops notes a C-major kalimba can't play. Paste a tab loads any arrangement you've written in number notation, and the page remembers it. The built-in songs are simple public-domain arrangements.</p>
+  <p><b>Upload sheet music</b> takes MusicXML (.musicxml, .mxl), MuseScore (.mscz) and MIDI files. It moves the song to the octave that fits the most tines and drops notes a C-major kalimba can't play. For a PDF or photo of printed music, convert it to MusicXML first (MuseScore 4 can import PDFs, or use the free Audiveris app). Upload sheet music to the octave that fits the most tines and drops notes a C-major kalimba can't play. Paste a tab loads any arrangement you've written in number notation, and the page remembers it. The built-in songs are simple public-domain arrangements.</p>
 </section>
 
 <script>
@@ -556,7 +556,7 @@ function fitMidi(notes){
   const kept=notes.filter(n=>LANE_OF.has(n.m+bk)),t0=kept.reduce((x,n)=>Math.min(x,n.t),Infinity);
   const ev=kept.map(n=>({t:n.t-t0,d:Math.max(.1,n.d),m:n.m+bk,mel:false})).sort((a,b)=>a.t-b.t);
   for(let i=0;i<ev.length;){let j=i,top=i;while(j<ev.length&&ev[j].t-ev[i].t<.03){if(ev[j].m>ev[top].m)top=j;j++}ev[top].mel=true;i=j}
-  return{ev:finalize(ev),dropped:notes.length-best,shift:bk};
+  return{ev:finalize(ev),dropped:notes.length-best,shift:bk,t0};
 }
 
 /* chart screenshots → tab */
@@ -799,6 +799,120 @@ $('#stslow').addEventListener('click',()=>nudge(-.05));$('#stfast').addEventList
 $('#stw').addEventListener('input',e=>{S.stW=+e.target.value;save();fitBoard();showBar()});
 $('#stx').addEventListener('input',e=>{S.stX=+e.target.value;save();fitBoard();showBar()});
 $('#stmirror').addEventListener('click',()=>{S.stMirror=!S.stMirror;save();boardOrder();stSync();showBar()});
+/* sheet music: MusicXML (.musicxml/.xml/.mxl) and MuseScore (.mscz/.mscx) */
+async function unzip(buf){
+  const v=new DataView(buf),u8=new Uint8Array(buf);let eocd=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)if(v.getUint32(i,true)===0x06054b50){eocd=i;break}
+  if(eocd<0)throw Error('That file isn’t a valid compressed score.');
+  const n=v.getUint16(eocd+10,true),files={};let p=v.getUint32(eocd+16,true);
+  for(let k=0;k<n;k++){
+    if(v.getUint32(p,true)!==0x02014b50)break;
+    const method=v.getUint16(p+10,true),csize=v.getUint32(p+20,true),nlen=v.getUint16(p+28,true),xlen=v.getUint16(p+30,true),clen=v.getUint16(p+32,true),off=v.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nlen));p+=46+nlen+xlen+clen;
+    files[name]=async()=>{const start=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true),data=u8.subarray(start,start+csize);
+      if(method===0)return new TextDecoder().decode(data);if(method!==8)throw Error('Unsupported compression in that file.');
+      const out=await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();return new TextDecoder().decode(out)};
+  }
+  return files;
+}
+const kids=(el,name)=>[...el.children].filter(c=>c.nodeName===name);
+const kid=(el,name)=>[...el.children].find(c=>c.nodeName===name);
+const txt=(el,sel)=>{const x=el&&el.querySelector(sel);return x?x.textContent.trim():''};
+function xmlDoc(t){const d=new DOMParser().parseFromString(t,'application/xml');if(d.getElementsByTagName('parsererror').length)throw Error('That score file couldn’t be read.');return d}
+function parseMusicXML(t){
+  const d=xmlDoc(t);
+  if(d.documentElement.nodeName==='score-timewise')throw Error('Timewise MusicXML isn’t supported. Export it again as standard (partwise) MusicXML.');
+  const STEP={C:0,D:2,E:4,F:5,G:7,A:9,B:11},notes=[];let bpm=0,meter=0,pick=0;
+  const title=txt(d,'work-title')||txt(d,'movement-title');
+  for(const part of d.getElementsByTagName('part')){
+    let div=1,cur=0,last=0,mi=0;const ties={};
+    for(const meas of kids(part,'measure')){
+      const mStart=cur;let mMax=cur;
+      for(const el of meas.children){
+        const tag=el.nodeName;
+        if(tag==='attributes'){const dv=kid(el,'divisions');if(dv)div=+dv.textContent||div;const b=txt(el,'time beats'),bt=txt(el,'time beat-type');if(b&&bt&&!meter)meter=+b*4/+bt}
+        else if(tag==='direction'||tag==='sound'){const snd=tag==='sound'?el:el.querySelector('sound[tempo]');if(snd&&snd.getAttribute('tempo')&&!bpm)bpm=+snd.getAttribute('tempo');const pm=txt(el,'metronome per-minute');if(pm&&!bpm)bpm=+pm}
+        else if(tag==='backup')cur-=(+txt(el,'duration'))/div;
+        else if(tag==='forward')cur+=(+txt(el,'duration'))/div;
+        else if(tag==='note'){
+          if(kid(el,'grace')||kid(el,'cue'))continue;
+          const du=(+(kid(el,'duration')||{}).textContent||0)/div,chord=!!kid(el,'chord'),st=chord?last:cur,pt=kid(el,'pitch');
+          if(pt&&!kid(el,'rest')){
+            const m=12*(+txt(pt,'octave')+1)+STEP[txt(pt,'step')]+(+txt(pt,'alter')||0),tt=kids(el,'tie').map(x=>x.getAttribute('type'));
+            if(tt.includes('stop')&&ties[m]){ties[m].d+=du;if(!tt.includes('start'))delete ties[m]}
+            else{const n={b:st,d:du,m};notes.push(n);if(tt.includes('start'))ties[m]=n}
+          }
+          if(!chord){last=cur;cur+=du}
+        }
+        if(cur>mMax)mMax=cur;
+      }
+      if(mi===0&&meas.getAttribute('implicit')==='yes')pick=mMax-mStart;
+      cur=mMax;mi++;
+    }
+  }
+  return{title,bpm:bpm||100,meter:meter||4,pick,notes};
+}
+function parseMSCX(t){
+  const d=xmlDoc(t),notes=[];let bpm=0,meter=0,pick=0;
+  const DT={long:16,breve:8,whole:4,half:2,quarter:1,eighth:.5,'16th':.25,'32nd':.125,'64th':.0625};
+  const frac=s=>{const[a,b]=s.split('/').map(Number);return b?4*a/b:0};
+  const wt=[...d.getElementsByTagName('metaTag')].find(x=>x.getAttribute('name')==='workTitle');
+  const score=d.getElementsByTagName('Score')[0]||d.documentElement;
+  let full=4;
+  for(const staff of kids(score,'Staff')){
+    let mStart=0,mi=0;const ties={};full=meter||4;
+    for(const meas of kids(staff,'Measure')){
+      const vs=kids(meas,'voice'),voices=vs.length?vs:[meas];
+      for(const vo of voices)for(const el of vo.children)if(el.nodeName==='TimeSig'){const n=txt(el,'sigN'),dd=txt(el,'sigD');if(n&&dd){full=+n*4/+dd;if(!meter)meter=full}}
+      for(const vo of voices){
+        let cur=0,tup=1;
+        for(const el of vo.children){
+          const tag=el.nodeName;
+          if(tag==='Tempo'){const tp=txt(el,'tempo');if(tp&&!bpm)bpm=Math.round(+tp*60)}
+          else if(tag==='Tuplet'){tup=(+txt(el,'normalNotes')||2)/(+txt(el,'actualNotes')||3)}
+          else if(tag==='endTuplet')tup=1;
+          else if(tag==='location'){const f=txt(el,'fractions');if(f)cur+=frac(f)}
+          else if(tag==='Chord'||tag==='Rest'){
+            const dtn=txt(el,':scope > durationType');let du=DT[dtn];
+            if(du===undefined){const dr=kid(el,'duration');du=dr?frac(dr.textContent):full}
+            const dots=+(kid(el,'dots')||{}).textContent||0;du*=(2-1/2**dots)*tup;
+            const grace=[...el.children].some(c=>/^(acciaccatura|appoggiatura|grace)/.test(c.nodeName));
+            if(tag==='Chord'&&!grace)for(const nt of kids(el,'Note')){
+              const p=kid(nt,'pitch');if(!p)continue;const m=+p.textContent,sp=kids(nt,'Spanner').find(x=>x.getAttribute('type')==='Tie');
+              const hasPrev=sp&&kid(sp,'prev'),hasNext=sp&&kid(sp,'next')||kid(nt,'Tie');
+              if(hasPrev&&ties[m]){ties[m].d+=du;if(!hasNext)delete ties[m]}
+              else{const n={b:mStart+cur,d:du,m};notes.push(n);if(hasNext)ties[m]=n}
+            }
+            if(!grace)cur+=du;
+          }
+        }
+      }
+      const len=meas.getAttribute('len'),L=len?frac(len):full;
+      if(mi===0&&len)pick=L;
+      mStart+=L;mi++;
+    }
+  }
+  return{title:wt?wt.textContent.trim():'',bpm:bpm||100,meter:meter||4,pick,notes};
+}
+async function readScore(f){
+  const ext=(f.name.split('.').pop()||'').toLowerCase();
+  if(ext==='musicxml'||ext==='xml')return parseMusicXML(await f.text());
+  if(ext==='mscx')return parseMSCX(await f.text());
+  if(ext==='mxl'||ext==='mscz'){
+    const z=await unzip(await f.arrayBuffer()),names=Object.keys(z);
+    if(ext==='mscz'){const nm=names.find(n=>/\.mscx$/i.test(n)&&!/^Excerpts\//i.test(n));if(!nm)throw Error('No score found inside that MuseScore file.');return parseMSCX(await z[nm]())}
+    let root='';if(z['META-INF/container.xml']){const m=(await z['META-INF/container.xml']()).match(/full-path="([^"]+)"/);if(m)root=m[1]}
+    root=root||names.find(n=>/\.(xml|musicxml)$/i.test(n)&&!/^META-INF\//i.test(n));if(!root||!z[root])throw Error('No score found inside that .mxl file.');
+    return parseMusicXML(await z[root]());
+  }
+  return null;
+}
+function scoreToSong(sc,fname){
+  const spb=60/sc.bpm;
+  const r=fitMidi(sc.notes.filter(n=>n.d>0).map(n=>({t:n.b*spb,d:n.d*spb,m:n.m})));
+  const b0=r.t0/spb;
+  return{r,song:{name:sc.title||fname.replace(/\.[^.]+$/,''),ev:r.ev,bpm:sc.bpm,meter:sc.meter,shift:b0+(sc.pick?sc.meter-sc.pick:0)}};
+}
 
 /* controls */
 function songOptions(){
@@ -837,11 +951,20 @@ toggle('wait','wait',()=>{const p=playing;prep();setPlaying(p)});
 toggle('sound','sound');
 $('#mic').addEventListener('click',toggleMic);
 $('#midi').addEventListener('change',async e=>{
-  const f=e.target.files[0];if(!f)return;
-  try{const r=fitMidi(parseMidi(await f.arrayBuffer()));custom={name:f.name.replace(/\.midi?$/i,''),ev:r.ev};S.song='custom';songOptions();loadSong();
-    setMsg('Loaded '+r.ev.length+' notes'+(r.shift?', shifted '+(r.shift>0?'+':'')+r.shift+' semitones':'')+(r.dropped?'; '+r.dropped+' notes didn’t fit the tines':''));}
-  catch(err){setMsg(err.message||'Could not read that MIDI file.')}
-  e.target.value='';
+  const f=e.target.files[0];if(!f)return;e.target.value='';
+  const ext=(f.name.split('.').pop()||'').toLowerCase(),done=(r,name,extra)=>{S.song='custom';songOptions();loadSong();
+    setMsg('Loaded '+r.ev.length+' notes from “'+name+'”'+(r.shift?', moved '+(r.shift>0?'up ':'down ')+Math.abs(r.shift)+' semitones':'')+(r.dropped?'; '+r.dropped+' notes aren’t on a C kalimba and were left out':'')+(extra||''))};
+  try{
+    if(ext==='mid'||ext==='midi'){const r=fitMidi(parseMidi(await f.arrayBuffer()));custom={name:f.name.replace(/\.midi?$/i,''),ev:r.ev};done(r,custom.name);return}
+    if(ext==='pdf'){setMsg('PDFs of printed music can’t be read here yet. Open the PDF in MuseScore 4 (File › Import PDF) or the free Audiveris app, export MusicXML, then upload that.');return}
+    if(f.type.startsWith('image/')){const c=readChart(await imgData(f),{});
+      if(c.error){setMsg('That picture isn’t a kalimba chart I can read. For printed sheet music, convert it to MusicXML with MuseScore 4 or Audiveris, then upload that.');return}
+      charts=[];await addCharts([f],true);return}
+    const sc=await readScore(f);if(!sc)throw Error('That file type isn’t supported.');
+    if(!sc.notes.length)throw Error('No notes found in that score.');
+    const{r,song}=scoreToSong(sc,f.name);if(!r.ev.length)throw Error('None of the notes fit the tines.');
+    custom=song;done(r,song.name);
+  }catch(err){setMsg(err.message||'Could not read that file.')}
 });
 $('#tabbtn').addEventListener('click',()=>{const p=$('#tabpanel'),open=p.hidden;p.hidden=!open;$('#tabbtn').setAttribute('aria-expanded',String(open));if(open)$('#tabtxt').focus()});
 function loadTab(saved,quiet){
