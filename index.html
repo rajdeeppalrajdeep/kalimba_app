@@ -175,15 +175,24 @@ body.staged .stbar.hide{opacity:0;pointer-events:none}
 .ch .hold{margin-top:20px;opacity:.3}
 .g{display:flex;flex-direction:column;align-items:center;padding:12px 3px 2px;border-radius:6px;line-height:1}
 .g.now{background:rgba(255,211,107,.28)}
+.simple{display:flex!important;flex-wrap:wrap;align-content:flex-start;gap:14px 0;padding:14px 10px!important}
+.sb2{display:inline-flex;align-items:flex-end;gap:2px 10px;padding:0 14px;border-right:2px solid rgba(255,255,255,.22);min-height:44px;position:relative}
+.sb2::before{content:attr(data-n);position:absolute;top:-12px;left:6px;font-size:10px;color:var(--muted);font-weight:700}
+.tk{display:inline-flex;align-items:flex-end;gap:6px;padding:2px 4px;border-radius:6px}
+.tk.now{background:rgba(255,211,107,.3);box-shadow:inset 0 0 0 2px var(--accent)}
+.tk .lb{font-size:26px}.tk.q .lb{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:5px}
+.tk .ds{color:var(--muted);font-weight:900;font-size:22px;letter-spacing:4px}
+.tk .cb{font-size:20px;color:var(--muted);font-weight:700}
 .key{margin:0 0 10px;color:var(--muted);font-size:14px;max-width:none}
 .key .lb{font-size:16px;padding-top:7px}.key .lb i{font-size:11px}
 #sheet:empty::after{content:"No notes in this mode.";color:var(--muted);padding:12px}
 </style>
 <section class="sheet" aria-labelledby="shtitle">
   <div class="shead"><h2 id="shtitle">Song sheet<small id="shsub"></small></h2>
+    <div class="seg" id="sheetview"><button data-v="simple">Simple</button><button data-v="grid">Timed</button></div>
     <div class="seg" id="labels2"><button data-v="num">1 2 3</button><button data-v="letter">C D E</button></div>
     <button class="btn" id="shcopy">Copy as tab</button></div>
-  <p class="key">Read left to right. <span class="lb o0">5</span> middle notes &nbsp; <span class="lb o1">5<i>•</i></span> one dot = an octave up &nbsp; <span class="lb o2">1<i>••</i></span> two dots = two up. Faint lines mark the beats, a bar after a note means keep it ringing, and in Full mode the chords sit on the lower row.</p>
+  <p class="key" id="shkey"></p>
   <div id="sheet"></div>
 </section>
 <section class="help">
@@ -326,7 +335,7 @@ function compile(song){
 }
 
 /* settings */
-let S={song:0,mode:'full',speed:1,wait:false,sound:true,tune:0,labels:'num',stW:1,stX:0,stMirror:false};
+let S={song:0,mode:'full',speed:1,wait:false,sound:true,tune:0,labels:'num',sheetView:'simple',stW:1,stX:0,stMirror:false};
 try{Object.assign(S,JSON.parse(localStorage.getItem('kalimba-trainer')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('kalimba-trainer',JSON.stringify(S))}catch(e){}};
 
@@ -697,6 +706,26 @@ function buildSheet(){
   const box=$('#sheet'),meta=curMeta();box.textContent='';sheetEls=groups.map(()=>[]);nowG=-1;
   const spb=meta.bpm?60/meta.bpm:0,timed=!!(meta.meter&&spb);
   $('#shsub').textContent=meta.name+(timed?' · '+meta.meter+' beats a bar':'')+' · '+({full:'melody and chords',melody:'melody only',chords:'chords only'})[S.mode];
+  const key=$('#shkey'),box2=box;box2.classList.toggle('simple',S.sheetView!=='grid');
+  if(S.sheetView!=='grid'){
+    key.innerHTML='Play the numbers left to right; each box between lines is one bar. <b>5</b> = the tine labelled 5. A dot on top (<span class="lb o1">5<i>•</i></span>) = the dotted 5, two dots = the double-dotted one. <b>–</b> = hold for another beat. <u><b>5</b></u> underlined = a quick note.'+(S.mode==='full'?' Chords are hidden here; pick Chords or Timed to see them.':S.mode==='chords'?' Brackets = play those tines together.':'');
+    const M=meta.meter||0,q=t=>Math.round((t/spb+meta.shift)*4)/4,items=[];
+    groups.forEach((g,i)=>{const ns=S.mode==='full'?g.ev.filter(e=>e.mel):g.ev;if(ns.length)items.push({i,t:g.t,ns})});
+    let bar=null,cur=null;
+    items.forEach((it,j)=>{
+      const k=timed?Math.floor(q(it.t)/M+1e-6):Math.floor(j/8);
+      if(k!==cur){cur=k;bar=document.createElement('span');bar.className='sb2';bar.dataset.n=String(k+1);box.appendChild(bar)}
+      const d=timed?(j+1<items.length?q(items[j+1].t):q(it.t)+Math.max(...it.ns.map(e=>e.d/spb)))-q(it.t):1;
+      const el=document.createElement('span');el.className='tk'+(timed&&d<.99?' q':'');
+      const ms=[...new Set(it.ns.map(e=>e.m))].sort((a,b)=>a-b);
+      if(ms.length>1){const o=document.createElement('span');o.className='cb';o.textContent='(';el.appendChild(o);ms.forEach(m=>el.appendChild(labEl(m)));const c=document.createElement('span');c.className='cb';c.textContent=')';el.appendChild(c)}
+      else el.appendChild(labEl(ms[0]));
+      const holds=timed?Math.round(d)-1:0;if(holds>0){const ds=document.createElement('span');ds.className='ds';ds.textContent='–'.repeat(Math.min(holds,6));el.appendChild(ds)}
+      bar.appendChild(el);sheetEls[it.i].push(el);
+    });
+    return;
+  }
+  key.innerHTML='Each box is one bar; faint lines are beats, and a note sits where it’s played. <span class="lb o0">5</span> middle notes, <span class="lb o1">5<i>•</i></span> one octave up, <span class="lb o2">1<i>••</i></span> two up. A bar after a note means keep it ringing. In Full mode the chords are on the lower row.';
   if(!timed){let bar=null;
     groups.forEach((g,i)=>{if(i%8===0){bar=document.createElement('div');bar.className='sbar';bar.dataset.n=String(i/8+1);box.appendChild(bar)}
       const el=document.createElement('span');el.className='g';[...g.ev].sort((a,b)=>b.m-a.m).forEach(e=>el.appendChild(labEl(e.m)));bar.appendChild(el);sheetEls[i].push(el)});
@@ -740,7 +769,7 @@ function sheetNow(){
   if(i===nowG)return;
   (sheetEls[nowG]||[]).forEach(e=>e.classList.remove('now'));nowG=i;
   const els=sheetEls[i]||[];els.forEach(e=>e.classList.add('now'));if(!els[0])return;
-  const box=$('#sheet'),bar=els[0].closest('.sbar');
+  const box=$('#sheet'),bar=els[0].closest('.sbar,.sb2');
   if(bar.offsetTop<box.scrollTop||bar.offsetTop+bar.offsetHeight>box.scrollTop+box.clientHeight)box.scrollTop=bar.offsetTop-8;
 }
 $('#shcopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(sheetText());$('#shcopy').textContent='Copied'}catch(e){$('#shcopy').textContent='Copy blocked'}setTimeout(()=>$('#shcopy').textContent='Copy as tab',1500)});
@@ -800,6 +829,7 @@ $('#restart').addEventListener('click',()=>{prep();setPlaying(true)});
 const sp=$('#speed');sp.value=S.speed;$('#spv').textContent=(+S.speed).toFixed(2)+'×';
 sp.addEventListener('input',()=>{S.speed=+sp.value;$('#spv').textContent=S.speed.toFixed(2)+'×';save()});
 seg('mode','mode',()=>{const p=playing;prep();setPlaying(p)});
+seg('sheetview','sheetView',buildSheet);
 seg('labels','labels',()=>{labels();buildSheet();syncLab2()});
 seg('labels2','labels',()=>{labels();buildSheet();syncLab()});
 const syncLab=()=>$('#labels').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.labels)));
